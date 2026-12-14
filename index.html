@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>케플러 궤도 위에 타기 — 케플러의 세 법칙 1인칭 실험실</title>
+  <meta name="description" content="태양 둘레의 타원 궤도를 1인칭으로 돌며 케플러의 세 법칙(타원 궤도, 면적 속도 일정, 조화의 법칙)과 그 유도를 익히는 3D 자료">
+  <meta name="theme-color" content="#060818">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060818'/%3E%3Cellipse cx='30' cy='32' rx='24' ry='15' fill='none' stroke='%23d9d2ff' stroke-width='3'/%3E%3Ccircle cx='42' cy='32' r='6' fill='%23ffb347'/%3E%3Ccircle cx='10' cy='27' r='3.5' fill='%234fa3ff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <script defer src="https://cdn.babylonjs.com/babylon.js"></script>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <!-- 1인칭 시점 (three.js) -->
+  <div id="fpWrap" class="view"><canvas id="fp" aria-label="1인칭 시점 3D 화면"></canvas><div class="view-tag" id="fpTag">1인칭 시점</div>
+    <div class="slow-tag" id="slowTag" hidden></div>
+  </div>
+  <!-- 관찰자 시점 (Babylon.js) -->
+  <div id="ovWrap" class="view glass"><canvas id="ov" aria-label="관찰자 시점 3D 화면"></canvas>
+    <div class="view-tag">관찰자 시점 <small>궤도면 내려다보기</small></div>
+  </div>
+  <button class="chip mini" id="swap" title="두 화면 바꾸기 (V)">⇄ 바꾸기</button>
+
+  <header class="topbar glass">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="30" cy="32" rx="25" ry="15" fill="none" stroke="#d9d2ff" stroke-width="3"/><path d="M42 32 L14 21 A25 15 0 0 1 22 18.4 Z" fill="#3ee08f" opacity=".55"/><circle cx="42" cy="32" r="6" fill="#ffb347"/><circle cx="14" cy="21" r="3.5" fill="#4fa3ff"/></svg>
+      <div><h1>케플러 궤도 위에 타기</h1><p>케플러의 세 법칙 1인칭 실험실</p></div>
+    </div>
+    <nav class="curves" id="orbitChips" aria-label="궤도 고르기"></nav>
+  </header>
+
+  <div class="tools glass" id="tools">
+    <div class="seg" id="frameSeg" role="group" aria-label="시점">
+      <button data-frame="chase" title="천체 바로 뒤 위에서 함께 날기">뒤에서 따라가기</button>
+      <button data-frame="cockpit" title="천체에 올라타 나아가는 방향 보기">조종석</button>
+      <button data-frame="sun" title="천체에서 태양 쪽 보기 (태양 크기 변화)">태양 바라보기</button>
+      <button data-frame="high" title="높이 떠서 부채꼴이 보이게">높이 따라가기</button>
+    </div>
+    <button class="chip" id="btnTour">▶ 해설 투어</button>
+    <button class="chip" id="btnTheory" aria-pressed="true">∑ 이론</button>
+    <button class="chip" id="btnVoice" aria-pressed="true">🔊 음성</button>
+    <button class="chip" id="btnSet" aria-expanded="false">⚙ 설정</button>
+  </div>
+
+  <div class="settings glass" id="settings" hidden>
+    <h3>궤도 직접 만들기</h3>
+    <label class="slider"><span>이심률 e <b id="eOut">0.600</b></span><input type="range" id="eIn" min="0" max="0.97" step="0.01" value="0.6"></label>
+    <label class="slider"><span>긴반지름 a <b id="aOut">1.00 AU</b></span><input type="range" id="aIn" min="0.3" max="20" step="0.1" value="1"></label>
+    <div id="riderBox" hidden><h3>탈 행성</h3><div class="seg small" id="riderSeg"></div></div>
+    <h3>시간</h3>
+    <label class="slider"><span>재생 빠르기 <b id="timeOut">1.00×</b></span><input type="range" id="timeScale" min="0.1" max="4" step="0.05" value="1"></label>
+    <label class="check"><input type="checkbox" id="slowIn"> 근일점 슬로 모션 (화면의 시간만 늦춤)</label>
+    <h3>보이기</h3>
+    <div class="toggles" id="toggles">
+      <label><input type="checkbox" data-show="orbit" checked><i class="dot"></i>궤도</label>
+      <label><input type="checkbox" data-show="sectors" checked><i class="dot cA"></i>같은 시간 부채꼴</label>
+      <label><input type="checkbox" data-show="foci"><i class="dot cP"></i>초점·장축</label>
+      <label><input type="checkbox" data-show="strings"><i class="dot cR"></i>두 초점까지 거리</label>
+      <label><input type="checkbox" data-show="vel" checked><i class="dot cV"></i>속도 v</label>
+      <label><input type="checkbox" data-show="force" checked><i class="dot cF"></i>인력 F</label>
+      <label><input type="checkbox" data-show="labels" checked><i class="dot"></i>이름표</label>
+      <label><input type="checkbox" data-show="grid" checked><i class="dot"></i>궤도면 격자</label>
+      <label><input type="checkbox" data-show="dust" checked><i class="dot"></i>떠다니는 빛</label>
+    </div>
+    <h3>화질</h3>
+    <div class="seg small" id="qualSeg">
+      <button data-q="1">보통</button>
+      <button data-q="2">높음</button>
+      <button data-q="4k">4K</button>
+    </div>
+    <p class="keys">키보드 — <kbd>Space</kbd> 멈춤 · <kbd>↑</kbd><kbd>↓</kbd> 빠르기 · <kbd>1</kbd>~<kbd>6</kbd> 궤도 · <kbd>F</kbd> 시점 · <kbd>V</kbd> 화면 바꾸기 · <kbd>T</kbd> 이론 · <kbd>R</kbd> 근일점부터 · 끌기 = 둘러보기</p>
+  </div>
+
+  <!-- 계기판 -->
+  <section class="hud" id="hud" aria-label="계기판">
+    <div class="gauges glass">
+      <div class="g speed"><span class="lab">공전 속력 <i class="cV">v</i></span><b id="hV">0.0</b><small>km/s</small><em id="hVau">0 AU/년</em></div>
+      <div class="g"><span class="lab">태양까지 <i class="cR">r</i></span><b id="hR">0</b><small>AU</small><em id="hR2">r′ = 0</em></div>
+      <div class="g"><span class="lab"><i class="cR">r</i> + <i class="cP">r′</i></span><b id="hSum">0</b><small>AU</small><em id="hSumN">2a</em></div>
+      <div class="g"><span class="lab">면적 속도 <i class="cA">dA/dt</i></span><b id="hA">0</b><small>AU²/년</small><em>일정!</em></div>
+      <div class="g"><span class="lab">근일점 뒤 시간</span><b id="hT">0</b><small>&nbsp;</small><em id="hTT">주기</em></div>
+      <div class="g"><span class="lab">가속도 <i class="cF">GM/r²</i></span><b id="hAcc">0</b><small>mm/s²</small><em>∝ 1/r²</em></div>
+      <div class="dial" id="dial" title="궤도 위의 지금 자리">
+        <svg viewBox="-50 -32 100 64" aria-hidden="true">
+          <ellipse id="dEll" cx="0" cy="0" rx="38" ry="30" class="ell"/>
+          <line x1="-46" x2="46" class="ax"/>
+          <circle id="dF2" r="1.8" class="f2"/>
+          <circle id="dSun" r="3.4" class="sun"/>
+          <circle id="dDot" r="3" class="me"/>
+        </svg>
+        <b id="hTh">θ = 0°</b>
+      </div>
+    </div>
+    <div class="graph glass">
+      <div class="graph-head" id="graphHead"></div>
+      <canvas id="graph" aria-label="한 주기 동안의 거리와 속력 그래프 (누르면 그 시각으로 이동)"></canvas>
+    </div>
+  </section>
+  <div class="hodo glass" id="hodoWrap"><div class="hodo-tag">속도 원 <small>v 의 끝점</small></div><canvas id="hodo" aria-label="속도벡터 끝점이 그리는 원"></canvas></div>
+
+  <!-- 이론 (KaTeX) -->
+  <aside class="theory glass" id="theory" aria-label="이론">
+    <div class="th-head">
+      <h2>케플러 법칙의 이론</h2>
+      <button class="chip mini" id="thClose" aria-label="이론 닫기">✕</button>
+    </div>
+    <div class="live" id="live" aria-live="off"></div>
+    <div class="th-body" id="thBody"></div>
+  </aside>
+
+  <!-- 해설 자막 -->
+  <div class="caption glass" id="caption" hidden>
+    <div class="cap-top"><b id="capTitle"></b><span id="capDots" class="dots"></span></div>
+    <p id="capText"></p>
+    <div class="cap-btns">
+      <button class="chip mini" id="capPrev">◀ 이전</button>
+      <button class="chip mini" id="capPlay">⏸ 멈춤</button>
+      <button class="chip mini" id="capNext">다음 ▶</button>
+      <label class="auto"><input type="checkbox" id="capAuto" checked> 자동으로 넘기기</label>
+      <button class="chip mini" id="capClose">투어 끝내기</button>
+    </div>
+  </div>
+
+  <div class="fade" id="fade"></div>
+
+  <div class="intro" id="intro">
+    <div class="intro-card glass">
+      <p class="eyebrow">물리 · 천체의 운동</p>
+      <h2>태양 둘레를 돌면<br>세 법칙이 몸에 새겨진다</h2>
+      <p class="lead">타원 궤도 위의 행성에 올라타 보세요. 태양에 가까워지면 <b class="cV">빨라지고</b>, 멀어지면 느려집니다. 그래도 태양과 잇는 선분이 같은 시간에 쓸고 가는 <b class="cA">넓이</b>는 언제나 같습니다. 케플러가 화성 기록에서 찾아낸 세 법칙을 1인칭으로 겪고, 뉴턴의 만유인력으로 증명합니다.</p>
+      <div class="intro-btns">
+        <button class="btn primary" id="startTour">해설 들으며 타기</button>
+        <button class="btn" id="startFree">자유롭게 타기</button>
+      </div>
+      <p class="loading" id="loading">3D 엔진을 불러오는 중…</p>
+    </div>
+  </div>
+</body>
+</html>
