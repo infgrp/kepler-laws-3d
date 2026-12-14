@@ -235,33 +235,45 @@ function dashed(a, b, color, width = 1.6, opacity = 0.75) {
   const l = new Line2(g, fatMat(color, width, { opacity, dashed: true, dashSize: 1.2, gapSize: 0.9 })); l.computeLineDistances(); l.frustumCulled = false;
   return l;
 }
-function marker(color, size) { const m = new THREE.Mesh(new THREE.OctahedronGeometry(size), new THREE.MeshBasicMaterial({ color })); return m; }
+// 근일점·원일점·초점 표시. 천체에 탄 시점에서는 카메라가 바로 위를 지나가므로 가까워지면 옅게 감춘다
+// (그러지 않으면 작은 마름모가 화면을 덮을 만큼 커졌다 사라지며 번쩍인다)
+let marks = [];
+function marker(color, size) { const m = new THREE.Mesh(new THREE.OctahedronGeometry(size), new THREE.MeshBasicMaterial({ color, transparent: true })); marks.push(m); return m; }
 
 function buildSectors(o, U) {
-  // 한 주기를 NSEC 등분한 시간 구간마다 부채꼴. 삼각형마다 꼭짓점을 따로 두고, 그 삼각형의 시각(주기 대비)을 함께 넣는다.
-  const m = 48, pos = [], sid = [], tt = [];
+  // 한 주기를 NSEC 등분한 시간 구간마다 부채꼴. 삼각형마다 꼭짓점을 따로 두고 구간 번호를 함께 넣는다.
+  // 지금 구간 안에서 '지나간 부분'은 조각마다 켜지 않고, 화소마다 태양→천체 방향과 비교해 매끄럽게 칠한다.
+  // (예전에는 48조각이 0.06초마다 하나씩 켜져, 태양 바라보기 시점에서 발밑의 경계선이 계속 튀며 깜빡였다.)
+  const m = 48, pos = [], sid = [];
   for (let k = 0; k < NSEC; k++) {
     for (let i = 0; i < m; i++) {
       const u0 = (k + i / m) / NSEC, u1 = (k + (i + 1) / m) / NSEC;
       const p0 = v3.mul(state(o, u0 * o.T).p, U), p1 = v3.mul(state(o, u1 * o.T).p, U);
       pos.push(0, 0, 0, ...p0, ...p1);
-      for (let j = 0; j < 3; j++) { sid.push(k); tt.push((u0 + u1) / 2); }
+      for (let j = 0; j < 3; j++) sid.push(k);
     }
   }
+  // 공전 방향의 부호 (xz 평면에서 r × v 의 부호): 한 구간은 늘 반 바퀴(π)보다 좁으므로 이 부호 하나로 앞뒤를 가른다
+  const q0 = state(o, 0).p, q1 = state(o, o.T / 1000).p;
+  const turn = Math.sign(q0[0] * q1[2] - q0[2] * q1[0]) || 1;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('sid', new THREE.Float32BufferAttribute(sid, 1));
-  g.setAttribute('tt', new THREE.Float32BufferAttribute(tt, 1));
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { uCur: { value: 0 }, uNow: { value: 0 }, uOp: { value: 1 } },
-    vertexShader: `attribute float sid; attribute float tt; varying float vS; varying float vT; void main(){ vS = sid; vT = tt; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-    fragmentShader: `varying float vS; varying float vT; uniform float uCur; uniform float uNow; uniform float uOp;
+    uniforms: { uCur: { value: 0 }, uDir: { value: new THREE.Vector2(1, 0) }, uTurn: { value: turn }, uPrev: { value: -1 }, uFade: { value: 0 }, uOp: { value: 1 } },
+    vertexShader: `attribute float sid; varying float vS; varying vec2 vXZ; void main(){ vS = sid; vXZ = position.xz; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying float vS; varying vec2 vXZ; uniform float uCur; uniform vec2 uDir; uniform float uTurn; uniform float uPrev; uniform float uFade; uniform float uOp;
       void main(){
         bool even = mod(floor(vS + 0.5), 2.0) < 0.5;
         vec3 c = even ? vec3(0.24,0.88,0.56) : vec3(0.22,0.62,0.95);
         float a = 0.13;
-        if (abs(vS - uCur) < 0.5) a = vT <= uNow ? 0.5 : 0.1;
+        if (abs(vS - uCur) < 0.5) {
+          vec2 f = vXZ / max(length(vXZ), 1e-4);
+          float s = (f.x*uDir.y - f.y*uDir.x) * uTurn;        // > 0 이면 천체보다 뒤 (이미 쓸고 지나간 쪽)
+          float w = fwidth(s) + 1e-5;
+          a = mix(0.1, 0.5, smoothstep(-w, w, s));
+        } else if (abs(vS - uPrev) < 0.5) a = mix(0.13, 0.5, uFade);   // 막 끝난 구간은 잠깐 남았다가 옅어진다
         gl_FragColor = vec4(c, a*uOp);
       }`,
   });
@@ -276,7 +288,7 @@ function buildSectors(o, U) {
 
 function buildScene() {
   if (orbitGroup) { disposeGroup(orbitGroup); scene.remove(orbitGroup); }
-  orbitGroup = new THREE.Group(); others = [];
+  orbitGroup = new THREE.Group(); others = []; marks = [];
   const o = S.o, U = S.U;
   const sunR = S.sys ? 2.2 : Math.min(3.2, 0.33 * o.rp * U);
   sun.scale.setScalar(sunR); sunGlow.scale.setScalar(sunR * 9); sunHalo.scale.setScalar(sunR * 26);
@@ -550,7 +562,13 @@ function frame() {
     lr.position.set(...v3.add(v3.mul(p, 0.5), [0, 0.9, 0])); lr2.position.set(...v3.add(v3.mul(v3.add(p, F2), 0.5), [0, 0.9, 0]));
   }
   // 부채꼴: 지금 구간과 그 안에서 지나간 부분
-  if (sectorMesh) { const u = st.tm / S.o.T; sectorMesh.material.uniforms.uCur.value = Math.floor(u * NSEC); sectorMesh.material.uniforms.uNow.value = u; }
+  if (sectorMesh) {
+    const su = sectorMesh.material.uniforms, ud = sectorMesh.userData, cur = Math.floor((st.tm / S.o.T) * NSEC) % NSEC;
+    if (ud.cur !== undefined && ud.cur !== cur) { su.uPrev.value = ud.cur; ud.fade0 = now; }   // 구간이 바뀌면 끝난 구간을 0.9초 동안 옅게 만든다
+    ud.cur = cur; su.uCur.value = cur;
+    su.uFade.value = ud.fade0 ? Math.max(0, 1 - (now - ud.fade0) / 900) : 0;
+    su.uDir.value.set(st.p[0], st.p[2]).normalize();
+  }
   // 행성계의 다른 행성
   for (const ot of others) { const s2 = state(ot.o, S.t); ot.mesh.position.set(...v3.mul(s2.p, U)); }
   // 혜성 꼬리
@@ -560,6 +578,8 @@ function frame() {
     tail.position.set(...p); aim(tail, rh); tail.scale.set(Math.max(0.4, L * 0.12), L, Math.max(0.4, L * 0.12));
     tailMat.uniforms.uA.value = Math.min(1, 2.5 / st.r); coma.scale.setScalar(1.2 + Math.min(4, 3 / st.r));
   }
+  // 카메라 가까이 온 표시는 옅게
+  for (const mk of marks) { const op = Math.min(1, Math.max(0, (camera.position.distanceTo(mk.position) - 4) / 8)); mk.material.opacity = op; mk.material.visible = op > 0.01; }
   // 배경
   grid.material.uniforms.uCam.value.copy(camera.position);
   dust.material.uniforms.uCam.value.copy(camera.position); dust.material.uniforms.uPR.value = renderer.getPixelRatio();
